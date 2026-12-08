@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SettlementDiff Live Demo — Local CSV Reconciliation</title>
+  <link rel="stylesheet" href="/assets/style.css" />
+  <style>
+    .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .drop-card { background: var(--surface); border: 1px dashed rgba(56,226,255,0.4); border-radius: 14px; padding: 20px; }
+    .drop-card label { display: block; font-weight: 700; margin-bottom: 8px; font-size: 14px; }
+    .drop-card input[type=file] { width: 100%; color: var(--muted); font-size: 13px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin: 22px 0; }
+    .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .stat .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat .v { font-size: 24px; font-weight: 800; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 13px; }
+    th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 700; background: rgba(255,255,255,0.03); }
+    .tag { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .tag-err { background: rgba(255,107,107,0.18); color: #ff8787; }
+    .tag-warn { background: rgba(255,207,64,0.18); color: var(--gold); }
+    .tag-ok { background: rgba(61,220,151,0.18); color: var(--green); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="/">Hazelhollow Labs <span class="badge">Live Demo</span></a>
+      <nav>
+        <a href="/">Home</a>
+        <a class="active" href="/app/">Live Demo</a>
+        <a href="/pricing/">Pricing</a>
+        <a href="/terms/">Terms</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/refunds/">Refunds</a>
+      </nav>
+    </header>
+
+    <section style="margin-bottom: 24px;">
+      <h1 style="font-size: 30px; margin-bottom: 8px;">SettlementDiff — Local CSV Reconciliation</h1>
+      <p style="color: var(--muted); font-size: 15px;">
+        100% browser-local reconciliation. Files never leave your computer. Drop exported Statements &amp; Payouts CSVs below or load a synthetic TikTok Shop US sample dataset.
+      </p>
+    </section>
+
+    <div class="cta-row" style="justify-content:flex-start; margin-bottom: 22px;">
+      <button class="btn btn-primary" id="btnSample">Load Sample TikTok US Statements + Payouts</button>
+      <button class="btn btn-secondary" id="btnExport" disabled>Export Discrepancies CSV</button>
+    </div>
+
+    <div class="controls">
+      <div class="drop-card">
+        <label for="fileStatements">1. Statements CSV (columns: settlement_id, date, net_amount, type)</label>
+        <input type="file" id="fileStatements" accept=".csv" />
+      </div>
+      <div class="drop-card">
+        <label for="filePayouts">2. Payouts CSV (columns: settlement_id, paid_date, payout_amount, status)</label>
+        <input type="file" id="filePayouts" accept=".csv" />
+      </div>
+    </div>
+
+    <div class="stats" id="stats" style="display:none;">
+      <div class="stat"><div class="k">Statements Total</div><div class="v" id="sTotal">$0.00</div></div>
+      <div class="stat"><div class="k">Payouts Total</div><div class="v" id="pTotal">$0.00</div></div>
+      <div class="stat"><div class="k">Net Variance</div><div class="v" id="vTotal" style="color:var(--gold);">$0.00</div></div>
+      <div class="stat"><div class="k">Flagged Rows</div><div class="v" id="fCount" style="color:var(--red);">0</div></div>
+    </div>
+
+    <div class="card" id="resultsCard" style="display:none; overflow-x:auto;">
+      <h3 style="margin-bottom: 6px;">Row-Level Reconciliation Audit</h3>
+      <p style="margin-bottom: 10px;">Every mismatch, missing payout, and duplicate adjustment points back to its exact CSV row number.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Settlement ID</th>
+            <th>Status</th>
+            <th>Statement Row</th>
+            <th>Statement Amt</th>
+            <th>Payout Amt</th>
+            <th>Variance</th>
+            <th>Audit Note</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+
+    <footer>
+      <div class="footer-links">
+        <a href="/">Home</a>
+        <a href="/pricing/">Pricing</a>
+        <a href="/terms/">Terms of Service</a>
+        <a href="/privacy/">Privacy Policy</a>
+        <a href="/refunds/">Refund Policy</a>
+      </div>
+      <div>&copy; 2026 HAZELHOLLOW REUTERSKIOLD LLC (Hazelhollow Labs). All processing runs locally in your browser.</div>
+    </footer>
+  </div>
+
+  <script>
+    const SAMPLE_STATEMENTS = `settlement_id,date,net_amount,type
+STL-2026-1001,2026-11-28,1245.50,Order Settlement
+STL-2026-1002,2026-11-29,890.00,Order Settlement
+STL-2026-1003,2026-11-30,-42.15,Shipping Fee Adjustment
+STL-2026-1003,2026-11-30,-42.15,Shipping Fee Adjustment
+STL-2026-1004,2026-12-01,2150.25,Order Settlement
+STL-2026-1005,2026-12-02,640.00,Reserve Release`;
+
+    const SAMPLE_PAYOUTS = `settlement_id,paid_date,payout_amount,status
+STL-2026-1001,2026-11-30,1245.50,Paid
+STL-2026-1002,2026-12-01,850.00,Paid
+STL-2026-1003,2026-12-01,-42.15,Paid
+STL-2026-1005,2026-12-04,640.00,Paid`;
+
+    let stmtRows = [], payRows = [], lastAudit = [];
+
+    function parseCSV(text) {
+      const lines = text.trim().split(/\r?\n/).filter(Boolean);
+      if (lines.length < 2) return [];
+      const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+      return lines.slice(1).map((line, i) => {
+        const cols = line.split(',').map(c => c.trim());
+        const obj = { _row: i + 2 };
+        headers.forEach((h, idx) => obj[h] = cols[idx] ?? '');
+        return obj;
+      });
+    }
+
+    function reconcile() {
+      if (!stmtRows.length || !payRows.length) return;
+      const payMap = new Map();
+      payRows.forEach(r => {
+        const id = r.settlement_id || r.id || '';
+        const amt = parseFloat(r.payout_amount || r.amount || '0') || 0;
+        payMap.set(id, (payMap.get(id) || 0) + amt);
+      });
+
+      const seenStmt = new Map();
+      const audit = [];
+      let sSum = 0, pSum = 0;
+
+      stmtRows.forEach(r => {
+        const id = r.settlement_id || r.id || '';
+        const amt = parseFloat(r.net_amount || r.amount || '0') || 0;
+        sSum += amt;
+        const count = (seenStmt.get(id) || 0) + 1;
+        seenStmt.set(id, count);
+
+        if (count > 1) {
+          audit.push({ id, status: 'DUPLICATE', row: r._row, sAmt: amt, pAmt: 0, diff: amt, note: `Duplicate adjustment entry on row ${r._row}` });
+          return;
+        }
+        if (!payMap.has(id)) {
+          audit.push({ id, status: 'MISSING_PAYOUT', row: r._row, sAmt: amt, pAmt: 0, diff: amt, note: 'No matching payout found (check On Hold / bank delay)' });
+          return;
+        }
+        const pAmt = payMap.get(id);
+        const diff = +(amt - pAmt).toFixed(2);
+        if (Math.abs(diff) > 0.009) {
+          audit.push({ id, status: 'AMOUNT_MISMATCH', row: r._row, sAmt: amt, pAmt, diff, note: `Net payout differs by $${diff.toFixed(2)}` });
+        } else {
+          audit.push({ id, status: 'MATCHED', row: r._row, sAmt: amt, pAmt, diff: 0, note: 'Matched cleanly' });
+        }
+      });
+
+      payRows.forEach(r => pSum += parseFloat(r.payout_amount || r.amount || '0') || 0);
+      lastAudit = audit;
+      const flagged = audit.filter(a => a.status !== 'MATCHED').length;
+
+      document.getElementById('stats').style.display = 'grid';
+      document.getElementById('resultsCard').style.display = 'block';
+      document.getElementById('btnExport').disabled = false;
+      document.getElementById('sTotal').textContent = `$${sSum.toFixed(2)}`;
+      document.getElementById('pTotal').textContent = `$${pSum.toFixed(2)}`;
+      document.getElementById('vTotal').textContent = `$${(sSum - pSum).toFixed(2)}`;
+      document.getElementById('fCount').textContent = String(flagged);
+
+      const tbody = document.getElementById('tbody');
+      tbody.innerHTML = audit.map(a => {
+        const cls = a.status === 'MATCHED' ? 'tag-ok' : (a.status === 'DUPLICATE' ? 'tag-warn' : 'tag-err');
+        return `<tr>
+          <td><strong>${a.id}</strong></td>
+          <td><span class="tag ${cls}">${a.status}</span></td>
+          <td>Row ${a.row}</td>
+          <td>$${a.sAmt.toFixed(2)}</td>
+          <td>$${a.pAmt.toFixed(2)}</td>
+          <td>$${a.diff.toFixed(2)}</td>
+          <td>${a.note}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    document.getElementById('btnSample').addEventListener('click', () => {
+      stmtRows = parseCSV(SAMPLE_STATEMENTS);
+      payRows = parseCSV(SAMPLE_PAYOUTS);
+      reconcile();
+    });
+
+    document.getElementById('fileStatements').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      stmtRows = parseCSV(await f.text());
+      reconcile();
+    });
+
+    document.getElementById('filePayouts').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      payRows = parseCSV(await f.text());
+      reconcile();
+    });
+
+    document.getElementById('btnExport').addEventListener('click', () => {
+      const header = 'settlement_id,status,statement_row,statement_amount,payout_amount,variance,note';
+      const rows = lastAudit.map(a => `${a.id},${a.status},${a.row},${a.sAmt.toFixed(2)},${a.pAmt.toFixed(2)},${a.diff.toFixed(2)},"${a.note}"`);
+      const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'settlementdiff_audit_report.csv'; a.click();
+      URL.revokeObjectURL(url);
+    });
+  </script>
+</body>
+</html>
